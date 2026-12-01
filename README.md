@@ -1,3 +1,3 @@
-# WFD Asset Scanner
+# WFD Asset Scanner v1.2.2
 
-Pilot only. No real personnel records, photos, credentials or production data in this repository. Static site; Netlify publish directory `.`. Browser OCR and spreadsheet libraries require internet access. Microsoft 365 login and ESO import mapping are not configured.
+Static pilot. Publish directory `.`; no build command. Approved fictional test data only. Browser OCR; confirm every field. No Microsoft 365 login, shared inventory or verified ESO template. Do not commit real equipment records or photographs. Text parsing tests passed for synthetic Globe, LION and Morning Pride labels; live mobile OCR remains untested.
