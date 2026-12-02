@@ -1,7 +1,9 @@
-# WFD Asset Scanner v1.3
+# WFD Asset Scanner v1.3.1
 
-Pilot only. No real department data without approval. Netlify static site and serverless scan function. Set OPENAI_API_KEY and WFD_SCAN_ACCESS_CODE (random at least 24 characters) as secret live environment variables; optional OPENAI_VISION_MODEL defaults to gpt-4.1-mini. No credentials in code. AI is disabled server-side until both secrets exist. Up to three images per request; one call, 1200 output tokens, configured domain rate limit 10/minute (verify enforcement on hosting plan). Shared code is pilot access only, not Microsoft 365 identity or a hard spend cap. No API response storage requested; provider retention policies still apply. Verify all suggested fields. Browser OCR and Excel export remain. ESO mapping not validated. Back up local inventory before update.
+Pilot only. No real department data without approval. Netlify static site and serverless scan function. Set OPENAI_API_KEY and WFD_SCAN_ACCESS_CODE (random at least 24 characters) as secret live environment variables; optional OPENAI_VISION_MODEL defaults to gpt-5.4-mini. No credentials in code. AI is disabled server-side until both secrets exist. Up to three images per request; one call, 4000 maximum output tokens, configured domain rate limit 10/minute (verify enforcement on hosting plan). Shared code is pilot access only, not Microsoft 365 identity or a hard spend cap. No API response storage requested; provider retention policies still apply. Verify all suggested fields. Browser OCR and Excel export remain. ESO mapping not validated. Back up local inventory before update.
 
 Deployment setup: after changing secret environment variables, trigger a fresh production deployment before testing AI scanning. Never include secret values in source code or screenshots.
 
 Pilot access code rotation: save the new secret in Netlify, redeploy production, and enter the new code in the scanner. Do not retain old codes in documentation.
+
+Version 1.3.1: original-detail vision, low reasoning effort, Globe row-specific instructions, serial caption cross-check, field validation and review highlighting. Model override remains optional; actual vision accuracy and cost must be tested on approved samples. No automatic second paid call.
