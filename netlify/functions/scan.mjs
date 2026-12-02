@@ -62,14 +62,14 @@ export async function handle(req,allowUnlock=false){
  if((action==='unlock')!==allowUnlock)return reply(404,{error:'Use the personnel sign-in endpoint.'});
  if(action==='lock'){try{await revokeAccount(req);}catch{return reply(503,{error:'Sign out could not be confirmed'});}const r=sessionReply(200,{authorized:false},sessionCookie('',0));r.headers.append('Set-Cookie',accountCookie('',0));return r;}
  const roster=loadRoster(process.env.WFD_PERSONNEL_ROSTER);if(!Object.keys(roster).length)return reply(503,{error:'Personnel roster not configured. Administrator must add WFD_PERSONNEL_ROSTER in Netlify.'});
- let individual=null;try{individual=await accountIdentity(req);}catch{return reply(503,{error:'Individual account service unavailable'});}const identity=individual||readIdentity(readSession(req),signingKey,roster);
- const sessionInfo=(id)=>({authorized:!!id,expiresAt:id?id.exp*1000:null,member:id?{unit:id.unit,name:id.name}:null,roster:id?roster:undefined,mode:id?(individual?'individual':'pilot'):null});
+ let individual=null;try{if(action!=='unlock')individual=await accountIdentity(req);}catch{return reply(503,{error:'Individual account service unavailable'});}const identity=individual||readIdentity(readSession(req),signingKey,roster);
+ const sessionInfo=(id)=>({authorized:!!id,expiresAt:id?id.exp*1000:null,member:id?{unit:id.unit,name:id.name,role:individual?id.role:'pilot'}:null,roster:id?roster:undefined,mode:id?(individual?'individual':'pilot'):null});
  if(action==='status')return reply(200,sessionInfo(identity));
  if(action==='unlock'){
  const supplied=req.headers.get('x-wfd-access-code')||'';
  const unit=req.headers.get('x-wfd-unit')||'';
  if(!supplied||supplied.length>256||!timingSafeEqual(digest(supplied),digest(pass))||!/^\d{3}$/.test(unit)||!Object.hasOwn(roster,unit))return reply(401,{error:'Invalid unit number or department PIN.'});
- const issued=issueSession(signingKey,unit);return sessionReply(200,sessionInfo({exp:issued.exp,unit,name:roster[unit]}),sessionCookie(issued.token,TTL));
+ try{await revokeAccount(req);}catch{return reply(503,{error:'Previous session could not be closed'});}const issued=issueSession(signingKey,unit);const r=sessionReply(200,sessionInfo({exp:issued.exp,unit,name:roster[unit]}),sessionCookie(issued.token,TTL));r.headers.append('Set-Cookie',accountCookie('',0));return r;
  }
  if(action!=='scan')return reply(400,{error:'Unknown action.'});
  if(!identity)return reply(401,{error:'AI session expired or locked. Unlock AI scanning again.'});
