@@ -48,25 +48,27 @@ function readIdentity(token,pass,roster,now=Math.floor(Date.now()/1000)){if(type
 function sessionCookie(token,maxAge){return cookieName+'='+token+'; Path=/; Max-Age='+maxAge+'; Secure; HttpOnly; SameSite=Strict';}
 function readSession(req){return (req.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='))?.slice(cookieName.length+1)||'';}
 function sessionReply(code,obj,cookie){const r=reply(code,obj);if(cookie)r.headers.append('Set-Cookie',cookie);return r;}
-export default async function handler(req){
+export async function handle(req,allowUnlock=false){
  if(req.method!=='POST')return reply(405,{error:'POST required'});
  const key=process.env.OPENAI_API_KEY, pass=process.env.WFD_SCAN_ACCESS_CODE;
  if(!key)return reply(503,{error:'AI configuration: OPENAI_API_KEY is missing from the deployed function.'});
  if(!pass)return reply(503,{error:'AI configuration: WFD_SCAN_ACCESS_CODE is missing from the deployed function.'});
- if(pass.length<24)return reply(503,{error:'AI configuration: pilot access code must be at least 24 characters.'});
+ if(!/^\d{5}$/.test(pass)&&pass.length<24)return reply(503,{error:'Department PIN must be five digits (or existing access code at least 24 characters).'});
+ const signingKey=createHmac('sha256',key).update('wfd-session-signing-v3:'+pass).digest('hex');
  const origin=req.headers.get('origin');if(origin&&origin!==new URL(req.url).origin)return reply(403,{error:'Cross-origin request denied.'});
  if(req.headers.get('sec-fetch-site')==='cross-site')return reply(403,{error:'Cross-site request denied.'});
  const action=req.headers.get('x-wfd-session-action')||'scan';
+ if((action==='unlock')!==allowUnlock)return reply(404,{error:'Use the personnel sign-in endpoint.'});
  if(action==='lock')return sessionReply(200,{authorized:false},sessionCookie('',0));
  const roster=loadRoster(process.env.WFD_PERSONNEL_ROSTER);if(!Object.keys(roster).length)return reply(503,{error:'Personnel roster not configured. Administrator must add WFD_PERSONNEL_ROSTER in Netlify.'});
- const identity=readIdentity(readSession(req),pass,roster);
+ const identity=readIdentity(readSession(req),signingKey,roster);
  const sessionInfo=(id)=>({authorized:!!id,expiresAt:id?id.exp*1000:null,member:id?{unit:id.unit,name:id.name}:null,roster:id?roster:undefined});
  if(action==='status')return reply(200,sessionInfo(identity));
  if(action==='unlock'){
  const supplied=req.headers.get('x-wfd-access-code')||'';
- if(!supplied||supplied.length>256||!timingSafeEqual(digest(supplied),digest(pass)))return reply(401,{error:'Invalid pilot access code.'});
- const unit=req.headers.get('x-wfd-unit')||'';if(!/^\d{3}$/.test(unit)||!Object.hasOwn(roster,unit))return reply(403,{error:'Unit number is not assigned in the active roster.'});
- const issued=issueSession(pass,unit);return sessionReply(200,sessionInfo({exp:issued.exp,unit,name:roster[unit]}),sessionCookie(issued.token,TTL));
+ const unit=req.headers.get('x-wfd-unit')||'';
+ if(!supplied||supplied.length>256||!timingSafeEqual(digest(supplied),digest(pass))||!/^\d{3}$/.test(unit)||!Object.hasOwn(roster,unit))return reply(401,{error:'Invalid unit number or department PIN.'});
+ const issued=issueSession(signingKey,unit);return sessionReply(200,sessionInfo({exp:issued.exp,unit,name:roster[unit]}),sessionCookie(issued.token,TTL));
  }
  if(action!=='scan')return reply(400,{error:'Unknown action.'});
  if(!identity)return reply(401,{error:'AI session expired or locked. Unlock AI scanning again.'});
@@ -85,4 +87,5 @@ export default async function handler(req){
  return reply(200,validate(JSON.parse(str)));
  }catch(e){return reply(502,{error:'AI scan could not complete. Try fewer or clearer photos, or use OCR.'});}
 }
-export const config={rateLimit:{windowLimit:10,windowSize:60,aggregateBy:['domain']}};
+export default async function handler(req){return handle(req,false);}
+export const config={path:'/.netlify/functions/scan',rateLimit:{windowLimit:30,windowSize:60,aggregateBy:['ip','domain']}};
