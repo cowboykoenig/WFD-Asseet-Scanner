@@ -10,7 +10,7 @@ export default async function handler(req){
  const rows=await db.sql`SELECT unit,password_hash,temporary,enabled,revision,locked_until,role FROM public.wfd_accounts WHERE unit=${unit}`;const a=rows[0];
  const valid=await verifyPassword(password,a?.password_hash);
  if(!a||!a.enabled||!Object.hasOwn(names,unit))return response(401,{error:'Invalid credentials or account unavailable'});
- if(a.locked_until&&new Date(a.locked_until)>new Date())return response(429,{error:'Account temporarily locked. Try again later.'});
+ if(a.locked_until&&new Date(a.locked_until)>new Date())return response(429,{error:'Account temporarily locked. Try again later.',retryAfterSeconds:Math.max(1,Math.ceil((new Date(a.locked_until).getTime()-Date.now())/1000))});
  if(!valid||(a.role==='admin'&&!a.temporary&&password.length<10)){
  await db.sql`UPDATE public.wfd_accounts SET failed_attempts=LEAST(3,CASE WHEN locked_until<=now() THEN 1 ELSE failed_attempts+1 END), locked_until=CASE WHEN (CASE WHEN locked_until<=now() THEN 1 ELSE failed_attempts+1 END)>=3 THEN now()+interval '15 minutes' ELSE NULL END WHERE unit=${unit} AND revision=${a.revision} AND enabled AND (locked_until IS NULL OR locked_until<=now())`;
  return response(401,{error:'Invalid credentials or account unavailable'});

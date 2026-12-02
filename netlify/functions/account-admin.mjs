@@ -9,12 +9,17 @@ export default async function handler(req){
  try{
  const raw=await req.text();if(raw.length>4096)return response(413,{error:'Request too large'});
  const {unit,action,role}=JSON.parse(raw),names=roster(),db=getDatabase();
- if(action==='bootstrap'){
+ if(action==='bootstrap'||action==='recover'){
  const secret=process.env.WFD_ACCOUNT_ADMIN_SECRET,supplied=req.headers.get('x-wfd-admin-secret')||'';
  if(!secret||secret.length<32)return response(503,{error:'Administrator secret not configured'});
  if(!supplied||supplied.length>256||!timingSafeEqual(digest(secret),digest(supplied)))return response(401,{error:'Unauthorized'});
  if(unit!=='521'||!Object.hasOwn(names,unit))return response(400,{error:'Initial administrator must be roster unit 521'});
  const temp=randomBytes(18).toString('base64url'),hash=await hashPassword(temp);
+ if(action==='recover'){
+ const recovered=await db.sql`WITH changed AS (UPDATE public.wfd_accounts SET password_hash=${hash},temporary=true,enabled=true,failed_attempts=0,locked_until=NULL,revision=revision+1,updated_at=now() WHERE unit=${unit} AND role='admin' RETURNING unit), logged AS (INSERT INTO public.wfd_account_admin_audit(actor,target_unit,action,detail) SELECT 'recovery',unit,'issue','Administrator recovery; sessions revoked' FROM changed) SELECT unit FROM changed`;
+ if(!recovered[0])return response(404,{error:'Administrator not established. Use initial setup.'});
+ return response(200,{unit,temporaryPassword:temp});
+ }
  const rows=await db.sql`WITH changed AS (INSERT INTO public.wfd_accounts(unit,password_hash,role) SELECT ${unit},${hash},'admin' WHERE NOT EXISTS (SELECT 1 FROM public.wfd_accounts WHERE role='admin') ON CONFLICT DO NOTHING RETURNING unit), logged AS (INSERT INTO public.wfd_account_admin_audit(actor,target_unit,action,detail) SELECT 'bootstrap',unit,'bootstrap','Initial administrator' FROM changed) SELECT unit FROM changed`;
  if(!rows[0])return response(409,{error:'Administrator already established or unit already has an account. Use authorized recovery.'});
  return response(200,{unit,temporaryPassword:temp});

@@ -1,6 +1,6 @@
 {
   "name": "wfd-asset-scanner",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "private": true,
   "dependencies": {
     "@netlify/database": "2.0.3"
