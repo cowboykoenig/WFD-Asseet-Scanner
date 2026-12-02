@@ -1,4 +1,4 @@
-import { timingSafeEqual, createHash } from 'node:crypto';
+import { timingSafeEqual, createHash, createHmac, randomBytes } from 'node:crypto';
 const fields=["asset","type","measured","manufacturer","model","serial","mfg","size","length","nfpa","style"];
 const types=["Bunker pants","Bunker coat","Bunker gear liner","Helmet","Structural boots","Wildland boots","Structural gloves","Extrication gloves","Wildland gloves","Hood","Wildland / rescue clothing","Portable radio","Radio battery","Boots","Gloves","Other PPE","Other asset"];
 const schema={type:'object',additionalProperties:false,required:[...fields,'warnings','serialCheck'],properties:{...Object.fromEntries(fields.map(k=>[k,{type:['string','null']}])),warnings:{type:'array',items:{type:'string'}},serialCheck:{type:['string','null']}}};
@@ -28,14 +28,33 @@ function validate(parsed){
 }
 const reply=(code,obj)=>new Response(JSON.stringify(obj),{status:code,headers:{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const digest=s=>createHash('sha256').update(s).digest();
+const TTL=86400;
+const cookieName='__Host-wfd_ai';
+const sign=(payload,pass)=>createHmac('sha256',pass).update('wfd-ai-session-v1:'+payload).digest('base64url');
+function issueSession(pass,now=Math.floor(Date.now()/1000)){const exp=now+TTL,payload=exp+'.'+randomBytes(24).toString('base64url');return {token:payload+'.'+sign(payload,pass),exp};}
+function sessionExpiry(token,pass,now=Math.floor(Date.now()/1000)){if(typeof token!=='string'||token.length>200||!/^\d{10,12}\.[A-Za-z0-9_-]{32}\.[A-Za-z0-9_-]{43}$/.test(token))return 0;const [exp,nonce,signature]=token.split('.');const expected=sign(exp+'.'+nonce,pass);if(!timingSafeEqual(digest(signature),digest(expected)))return 0;const n=Number(exp);return n>now&&n<=now+TTL?n:0;}
+function sessionCookie(token,maxAge){return cookieName+'='+token+'; Path=/; Max-Age='+maxAge+'; Secure; HttpOnly; SameSite=Strict';}
+function readSession(req){return (req.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='))?.slice(cookieName.length+1)||'';}
+function sessionReply(code,obj,cookie){const r=reply(code,obj);if(cookie)r.headers.append('Set-Cookie',cookie);return r;}
 export default async function handler(req){
  if(req.method!=='POST')return reply(405,{error:'POST required'});
  const key=process.env.OPENAI_API_KEY, pass=process.env.WFD_SCAN_ACCESS_CODE;
  if(!key)return reply(503,{error:'AI configuration: OPENAI_API_KEY is missing from the deployed function.'});
  if(!pass)return reply(503,{error:'AI configuration: WFD_SCAN_ACCESS_CODE is missing from the deployed function.'});
  if(pass.length<24)return reply(503,{error:'AI configuration: pilot access code must be at least 24 characters.'});
+ const origin=req.headers.get('origin');if(origin&&origin!==new URL(req.url).origin)return reply(403,{error:'Cross-origin request denied.'});
+ if(req.headers.get('sec-fetch-site')==='cross-site')return reply(403,{error:'Cross-site request denied.'});
+ const action=req.headers.get('x-wfd-session-action')||'scan';
+ if(action==='lock')return sessionReply(200,{authorized:false},sessionCookie('',0));
+ const exp=sessionExpiry(readSession(req),pass);
+ if(action==='status')return reply(200,{authorized:!!exp,expiresAt:exp?exp*1000:null});
+ if(action==='unlock'){
  const supplied=req.headers.get('x-wfd-access-code')||'';
- if(supplied.length>256||!timingSafeEqual(digest(supplied),digest(pass)))return reply(401,{error:'Invalid pilot access code.'});
+ if(!supplied||supplied.length>256||!timingSafeEqual(digest(supplied),digest(pass)))return reply(401,{error:'Invalid pilot access code.'});
+ const issued=issueSession(pass);return sessionReply(200,{authorized:true,expiresAt:issued.exp*1000},sessionCookie(issued.token,TTL));
+ }
+ if(action!=='scan')return reply(400,{error:'Unknown action.'});
+ if(!exp)return reply(401,{error:'AI session expired or locked. Unlock AI scanning again.'});
  if(!req.headers.get('content-type')?.startsWith('application/json'))return reply(415,{error:'JSON required'});
  try{
  const raw=await req.text();if(raw.length>4000000)return reply(413,{error:'Photos too large; select fewer photos.'});
