@@ -1,3 +1,4 @@
+import {identity as accountIdentity,revoke as revokeAccount,accountCookie} from '../lib/accounts.mjs';
 import { timingSafeEqual, createHash, createHmac, randomBytes } from 'node:crypto';
 const fields=["asset","type","measured","manufacturer","model","serial","mfg","size","length","nfpa","style"];
 const types=["Bunker pants","Bunker coat","Bunker gear liner","Helmet","Structural boots","Wildland boots","Structural gloves","Extrication gloves","Wildland gloves","Hood","Wildland / rescue clothing","Portable radio","Radio battery","Boots","Gloves","Other PPE","Other asset"];
@@ -59,10 +60,10 @@ export async function handle(req,allowUnlock=false){
  if(req.headers.get('sec-fetch-site')==='cross-site')return reply(403,{error:'Cross-site request denied.'});
  const action=req.headers.get('x-wfd-session-action')||'scan';
  if((action==='unlock')!==allowUnlock)return reply(404,{error:'Use the personnel sign-in endpoint.'});
- if(action==='lock')return sessionReply(200,{authorized:false},sessionCookie('',0));
+ if(action==='lock'){try{await revokeAccount(req);}catch{return reply(503,{error:'Sign out could not be confirmed'});}const r=sessionReply(200,{authorized:false},sessionCookie('',0));r.headers.append('Set-Cookie',accountCookie('',0));return r;}
  const roster=loadRoster(process.env.WFD_PERSONNEL_ROSTER);if(!Object.keys(roster).length)return reply(503,{error:'Personnel roster not configured. Administrator must add WFD_PERSONNEL_ROSTER in Netlify.'});
- const identity=readIdentity(readSession(req),signingKey,roster);
- const sessionInfo=(id)=>({authorized:!!id,expiresAt:id?id.exp*1000:null,member:id?{unit:id.unit,name:id.name}:null,roster:id?roster:undefined});
+ let individual=null;try{individual=await accountIdentity(req);}catch{return reply(503,{error:'Individual account service unavailable'});}const identity=individual||readIdentity(readSession(req),signingKey,roster);
+ const sessionInfo=(id)=>({authorized:!!id,expiresAt:id?id.exp*1000:null,member:id?{unit:id.unit,name:id.name}:null,roster:id?roster:undefined,mode:id?(individual?'individual':'pilot'):null});
  if(action==='status')return reply(200,sessionInfo(identity));
  if(action==='unlock'){
  const supplied=req.headers.get('x-wfd-access-code')||'';

@@ -1,3 +1,4 @@
+import {identity as accountIdentity} from '../lib/accounts.mjs';
 import { timingSafeEqual, createHash, createHmac, randomBytes } from 'node:crypto';
 import { getDatabase } from '@netlify/database';
 const digest=s=>createHash('sha256').update(s).digest();
@@ -17,7 +18,7 @@ export default async function handler(req){
  if(!key||!pass)return response(503,{error:'Personnel access not configured'});
  const signingKey=createHmac('sha256',key).update('wfd-session-signing-v3:'+pass).digest('hex');
  const roster=loadRoster(process.env.WFD_PERSONNEL_ROSTER);
- if(!readIdentity(readSession(req),signingKey,roster))return response(401,{error:'Sign in to check database access'});
+ let individual=null;try{individual=await accountIdentity(req);}catch{return response(503,{error:'Account service unavailable'});}if(!individual&&!readIdentity(readSession(req),signingKey,roster))return response(401,{error:'Sign in to check database access'});
  try{
  const db=getDatabase();
  const rows=await db.sql`SELECT (SELECT count(*) FROM public.wfd_equipment)::text AS equipment_count, (SELECT count(*) FROM public.wfd_equipment_audit)::text AS audit_count`;

@@ -1,0 +1,31 @@
+import {getDatabase} from '@netlify/database';
+import {roster,response,sameOrigin,verifyPassword,hashPassword,issue,accountCookie} from '../lib/accounts.mjs';
+export default async function handler(req){
+ if(!sameOrigin(req))return response(403,{error:'Request denied'});
+ try{
+ const raw=await req.text();if(raw.length>4096)return response(413,{error:'Request too large'});
+ const {unit,password,newPassword}=JSON.parse(raw);
+ if(typeof unit!=='string'||!/^\d{3}$/.test(unit)||typeof password!=='string'||password.length<5||password.length>128)return response(400,{error:'Enter unit and password (5–128 characters)'});
+ const names=roster(),db=getDatabase();
+ const rows=await db.sql`SELECT unit,password_hash,temporary,enabled,revision,locked_until FROM public.wfd_accounts WHERE unit=${unit}`;const a=rows[0];
+ const valid=await verifyPassword(password,a?.password_hash);
+ if(!a||!a.enabled||!Object.hasOwn(names,unit))return response(401,{error:'Invalid credentials or account unavailable'});
+ if(a.locked_until&&new Date(a.locked_until)>new Date())return response(429,{error:'Account temporarily locked. Try again later.'});
+ if(!valid){
+ await db.sql`UPDATE public.wfd_accounts SET failed_attempts=LEAST(3,CASE WHEN locked_until<=now() THEN 1 ELSE failed_attempts+1 END), locked_until=CASE WHEN (CASE WHEN locked_until<=now() THEN 1 ELSE failed_attempts+1 END)>=3 THEN now()+interval '15 minutes' ELSE NULL END WHERE unit=${unit} AND revision=${a.revision} AND enabled AND (locked_until IS NULL OR locked_until<=now())`;
+ return response(401,{error:'Invalid credentials or account unavailable'});
+ }
+ let revision=a.revision;
+ if(a.temporary){
+ if(newPassword===undefined)return response(200,{changeRequired:true});
+ if(typeof newPassword!=='string'||newPassword.length<5||newPassword.length>128||newPassword===password)return response(400,{error:'Choose a different password, 5–128 characters'});
+ const h=await hashPassword(newPassword);
+ const changed=await db.sql`UPDATE public.wfd_accounts SET password_hash=${h},temporary=false,revision=revision+1,failed_attempts=0,locked_until=NULL,updated_at=now() WHERE unit=${unit} AND revision=${a.revision} AND enabled AND temporary AND (locked_until IS NULL OR locked_until<=now()) RETURNING revision`;if(!changed[0])return response(409,{error:'Account changed. Sign in again.'});revision=changed[0].revision;
+ }else{
+ const changed=await db.sql`UPDATE public.wfd_accounts SET failed_attempts=0,locked_until=NULL WHERE unit=${unit} AND revision=${a.revision} AND enabled AND (locked_until IS NULL OR locked_until<=now()) RETURNING revision`;if(!changed[0])return response(409,{error:'Account changed or locked. Try again later.'});
+ }
+ const session=await issue(db,unit,revision);if(!session)return response(409,{error:'Account changed. Sign in again.'});
+ return response(200,{authorized:true,member:{unit,name:names[unit]},expiresAt:session.exp,roster:names,mode:'individual'},accountCookie(session.token,86400));
+ }catch{return response(503,{error:'Account service unavailable. Check database deployment.'});}
+}
+export const config={path:'/.netlify/functions/account-login',rateLimit:{windowLimit:3,windowSize:180,aggregateBy:['ip','domain']}};
