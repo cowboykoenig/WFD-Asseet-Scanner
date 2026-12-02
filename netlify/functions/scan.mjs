@@ -41,9 +41,10 @@ const reply=(code,obj)=>new Response(JSON.stringify(obj),{status:code,headers:{'
 const digest=s=>createHash('sha256').update(s).digest();
 const TTL=86400;
 const cookieName='__Host-wfd_ai';
-const sign=(payload,pass)=>createHmac('sha256',pass).update('wfd-ai-session-v1:'+payload).digest('base64url');
-function issueSession(pass,now=Math.floor(Date.now()/1000)){const exp=now+TTL,payload=exp+'.'+randomBytes(24).toString('base64url');return {token:payload+'.'+sign(payload,pass),exp};}
-function sessionExpiry(token,pass,now=Math.floor(Date.now()/1000)){if(typeof token!=='string'||token.length>200||!/^\d{10,12}\.[A-Za-z0-9_-]{32}\.[A-Za-z0-9_-]{43}$/.test(token))return 0;const [exp,nonce,signature]=token.split('.');const expected=sign(exp+'.'+nonce,pass);if(!timingSafeEqual(digest(signature),digest(expected)))return 0;const n=Number(exp);return n>now&&n<=now+TTL?n:0;}
+function loadRoster(raw){try{const o=JSON.parse(raw||'{}');if(!o||Array.isArray(o)||typeof o!=='object')return {};return Object.fromEntries(Object.entries(o).filter(([u,n])=>/^\d{3}$/.test(u)&&typeof n==='string'&&n.trim()&&n.length<=120).map(([u,n])=>[u,n.trim()]));}catch{return {};}}
+const sign=(payload,pass)=>createHmac('sha256',pass).update('wfd-ai-session-v2:'+payload).digest('base64url');
+function issueSession(pass,unit,now=Math.floor(Date.now()/1000)){const exp=now+TTL,payload=exp+'.'+unit+'.'+randomBytes(24).toString('base64url');return {token:payload+'.'+sign(payload,pass),exp};}
+function readIdentity(token,pass,roster,now=Math.floor(Date.now()/1000)){if(typeof token!=='string'||token.length>200||!/^\d{10,12}\.\d{3}\.[A-Za-z0-9_-]{32}\.[A-Za-z0-9_-]{43}$/.test(token))return null;const [exp,unit,nonce,signature]=token.split('.');const expected=sign(exp+'.'+unit+'.'+nonce,pass);if(!timingSafeEqual(digest(signature),digest(expected)))return null;const n=Number(exp);return n>now&&n<=now+TTL&&Object.hasOwn(roster,unit)?{exp:n,unit,name:roster[unit]}:null;}
 function sessionCookie(token,maxAge){return cookieName+'='+token+'; Path=/; Max-Age='+maxAge+'; Secure; HttpOnly; SameSite=Strict';}
 function readSession(req){return (req.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='))?.slice(cookieName.length+1)||'';}
 function sessionReply(code,obj,cookie){const r=reply(code,obj);if(cookie)r.headers.append('Set-Cookie',cookie);return r;}
@@ -57,15 +58,18 @@ export default async function handler(req){
  if(req.headers.get('sec-fetch-site')==='cross-site')return reply(403,{error:'Cross-site request denied.'});
  const action=req.headers.get('x-wfd-session-action')||'scan';
  if(action==='lock')return sessionReply(200,{authorized:false},sessionCookie('',0));
- const exp=sessionExpiry(readSession(req),pass);
- if(action==='status')return reply(200,{authorized:!!exp,expiresAt:exp?exp*1000:null});
+ const roster=loadRoster(process.env.WFD_PERSONNEL_ROSTER);if(!Object.keys(roster).length)return reply(503,{error:'Personnel roster not configured. Administrator must add WFD_PERSONNEL_ROSTER in Netlify.'});
+ const identity=readIdentity(readSession(req),pass,roster);
+ const sessionInfo=(id)=>({authorized:!!id,expiresAt:id?id.exp*1000:null,member:id?{unit:id.unit,name:id.name}:null,roster:id?roster:undefined});
+ if(action==='status')return reply(200,sessionInfo(identity));
  if(action==='unlock'){
  const supplied=req.headers.get('x-wfd-access-code')||'';
  if(!supplied||supplied.length>256||!timingSafeEqual(digest(supplied),digest(pass)))return reply(401,{error:'Invalid pilot access code.'});
- const issued=issueSession(pass);return sessionReply(200,{authorized:true,expiresAt:issued.exp*1000},sessionCookie(issued.token,TTL));
+ const unit=req.headers.get('x-wfd-unit')||'';if(!/^\d{3}$/.test(unit)||!Object.hasOwn(roster,unit))return reply(403,{error:'Unit number is not assigned in the active roster.'});
+ const issued=issueSession(pass,unit);return sessionReply(200,sessionInfo({exp:issued.exp,unit,name:roster[unit]}),sessionCookie(issued.token,TTL));
  }
  if(action!=='scan')return reply(400,{error:'Unknown action.'});
- if(!exp)return reply(401,{error:'AI session expired or locked. Unlock AI scanning again.'});
+ if(!identity)return reply(401,{error:'AI session expired or locked. Unlock AI scanning again.'});
  if(!req.headers.get('content-type')?.startsWith('application/json'))return reply(415,{error:'JSON required'});
  try{
  const raw=await req.text();if(raw.length>4000000)return reply(413,{error:'Photos too large; select fewer photos.'});
