@@ -8,7 +8,9 @@ const digest=s=>createHash('sha256').update(s).digest();
 export default async function handler(req){
  if(req.method!=='POST')return reply(405,{error:'POST required'});
  const key=process.env.OPENAI_API_KEY, pass=process.env.WFD_SCAN_ACCESS_CODE;
- if(!key||!pass||pass.length<24)return reply(503,{error:'AI pilot not configured. Use browser OCR.'});
+ if(!key)return reply(503,{error:'AI configuration: OPENAI_API_KEY is missing from the deployed function.'});
+ if(!pass)return reply(503,{error:'AI configuration: WFD_SCAN_ACCESS_CODE is missing from the deployed function.'});
+ if(pass.length<24)return reply(503,{error:'AI configuration: pilot access code must be at least 24 characters.'});
  const supplied=req.headers.get('x-wfd-access-code')||'';
  if(supplied.length>256||!timingSafeEqual(digest(supplied),digest(pass)))return reply(401,{error:'Invalid pilot access code.'});
  if(!req.headers.get('content-type')?.startsWith('application/json'))return reply(415,{error:'JSON required'});
