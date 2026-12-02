@@ -1,0 +1,1 @@
+ALTER TABLE public.wfd_equipment ADD COLUMN shift_label text, ADD COLUMN associated_asset_label text, ADD COLUMN last_inspected_by_unit text, ADD COLUMN last_inspected_by_name text, ADD COLUMN verified_at timestamptz;
